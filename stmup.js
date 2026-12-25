@@ -7,13 +7,17 @@
    ส่งออก: stmupOpen(row) / stmupFiles(row) / stmupDl(row, kind) / stmupLive() / stmupChip() / stmupNote() */
 (() => {
   const LSK = "cib_stmhelper", LSS = "cib_stmjobs";
-  /* เว็บคดีอื่น (window.SITE_KEY จาก site_sync.py ; ผู้ใช้สั่ง 7 ธ.ค. 69 "อะไรที่ไม่เหมือนในคดี … ให้เป็นสีเทา กดไม่ได้ไปก่อน"):
-     ตัวช่วยบนเครื่องวิเคราะห์ (stm_helper.py) ผูกกับโฟลเดอร์คดีต้นแบบ — เว็บคดีอื่นห้ามเชื่อม (อัปโหลด/ดาวน์โหลดจะไปผิดคดี) จนกว่าตัวช่วยรองรับหลายคดี */
-  const OFF = !!window.SITE_KEY, OFF_T = "ยังไม่รองรับในเว็บคดีนี้ — ตัวช่วยนำเข้าบนเครื่องวิเคราะห์ใช้กับคดีต้นแบบเท่านั้น (statement ของคดีนี้ผู้วิเคราะห์นำเข้าบนเครื่องวิเคราะห์)";
+  /* เว็บคดีอื่น (window.SITE_KEY จาก site_sync.py): เปิดใช้เฉพาะเว็บที่ site.json features มี "stm:<พอร์ต>" เช่น "stm:8771" (25 ธ.ค. 69) ; ไม่มี = สีเทา กดไม่ได้เหมือนเดิม
+     ตัวช่วย 1 โปรแกรม = 1 คดี 1 พอร์ต ; กันข้อมูลข้ามคดี: ทุกเว็บอยู่ origin เดียวกัน ตัวช่วยแยกจาก Origin ไม่ได้ จึงตรวจคีย์เว็บ 3 ชั้น
+       1) /api/ping ต้องตอบ site ตรงกับเว็บนี้ก่อนจึงรับโทเคน (ตัวช่วยรุ่นเก่าไม่ตอบ site = เว็บคดีอื่นไม่เชื่อม)
+       2) ทุกคำขอหลังจากนั้นส่งหัว X-Helper-Site ให้ตัวช่วยปฏิเสธเมื่อไม่ตรง   3) ทุกคำตอบต้องมี site ตรงกัน ไม่ตรง = ตัดการเชื่อมต่อทันที
+     [เดา] ชื่อฟิลด์ site / folder_def / steps , หัว X-Helper-Site , เลขพอร์ต และชื่อไฟล์ .bat ของคดีนี้ — ต้องแก้ stm_helper.py ให้ตรงกันก่อนใช้จริง */
+  const SITE = window.SITE_KEY || "main", FT = (window.SITE_FEAT || []).map((x) => /^stm:(\d{4,5})$/.exec(x)).find(Boolean), PORT = window.SITE_KEY ? (FT ? +FT[1] : 0) : 8770;
+  const OFF = !PORT || (!!window.SITE_KEY && PORT === 8770), OFF_T = "ยังไม่รองรับในเว็บคดีนี้ — ตัวช่วยนำเข้าบนเครื่องวิเคราะห์ใช้กับคดีต้นแบบเท่านั้น (statement ของคดีนี้ผู้วิเคราะห์นำเข้าบนเครื่องวิเคราะห์)";
   window.stmupOff = OFF ? OFF_T : "";
   const ov = (() => { try { return localStorage.getItem("cib_stmhelper_url") || ""; } catch (e) { return ""; } })();
-  const BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(ov) ? ov : "http://127.0.0.1:8770";      // รับเฉพาะเครื่องตัวเอง (loopback)
-  const H = { tok: "", ok: false, pw: false, dry: false, folders: [], jobs: [], sig: {}, tm: 0, tried: 0, row: null, items: null, batch: "", fpw: "" };
+  const BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(ov) ? ov : "http://127.0.0.1:" + (PORT || 8770);      // รับเฉพาะเครื่องตัวเอง (loopback)
+  const H = { tok: "", ok: false, pw: false, dry: false, folders: [], jobs: [], sig: {}, tm: 0, tried: 0, row: null, items: null, batch: "", fpw: "", site: "", why: "", fdef: "", steps: null };
   const ACT = ["run", "queued", "merge", "need", "err", "stop", "nopw"], BUSY = ["run", "queued", "merge"];
   const STEPS = [["clean", "Cleanse ไฟล์ + เก็บเข้าโฟลเดอร์คดี"], ["scb", "เดาเลขบัญชีคู่โอน"], ["sum", "สรุปรวมบัญชี"], ["type", "จัดประเภทการใช้เงิน"], ["flow", "ตรวจเส้นเงิน 2 ฝั่ง"], ["cash", "จับคู่ถอน-ฝากเงินสด"],
     ["tier", "คำนวณเส้นเงินตามกลุ่ม 3 ช่วงเวลา"], ["back", "เงินโอนกลับ / ผู้รับรายใหญ่"], ["formal", "ข้อมูลสรุปทางการ"], ["build", "สร้างข้อมูลเว็บ (เข้ารหัส)"], ["deploy", "เผยแพร่ขึ้นเว็บ"]];
@@ -31,22 +35,27 @@
   async function call(path, opt, ms) {
     const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 20000); opt = opt || {};
     try {
-      const r = await fetch(BASE + path, Object.assign({ signal: c.signal, cache: "no-store" }, opt, { headers: Object.assign({ "X-Helper-Token": H.tok }, opt.headers || {}) }));
-      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "ตัวช่วยตอบ " + r.status); return j;
+      const r = await fetch(BASE + path, Object.assign({ signal: c.signal, cache: "no-store" }, opt, { headers: Object.assign({ "X-Helper-Token": H.tok }, H.site ? { "X-Helper-Site": H.site } : {}, opt.headers || {}) }));
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "ตัวช่วยตอบ " + r.status);
+      if (H.site && j.site !== H.site) { drop(); H.why = "other"; throw new Error("ตัวช่วยที่ตอบไม่ใช่ของคดีนี้ — ตัดการเชื่อมต่อแล้ว"); }
+      return j;
     } finally { clearTimeout(t); }
   }
   const post = (path, body, ms) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, ms);
+  const drop = () => { H.ok = false; H.tok = ""; H.site = ""; };
   async function connect() {
-    if (OFF) { H.ok = false; H.tok = ""; return false; }
-    try { const j = await call("/api/ping", {}, 2500); if (!j.token) throw new Error("no token");
-      H.tok = j.token; H.ok = true; H.pw = !!j.pw; H.dry = !!j.dry; H.folders = j.folders || []; LS.set(LSK, 1); await poll(); return true;
-    } catch (e) { H.ok = false; H.tok = ""; return false; }
+    drop(); H.why = ""; if (OFF) return false;
+    try { const j = await call("/api/ping", {}, 2500), got = String(j.site || ""); if (!j.token) throw new Error("no token");
+      if (window.SITE_KEY ? got !== SITE : got && got !== SITE) { H.why = got ? "other" : "old"; return false; }          // คนละคดี / รุ่นเก่า : ไม่รับโทเคน ไม่ส่งไฟล์ ; เว็บต้นแบบใช้กับรุ่นเก่าได้เหมือนเดิม
+      H.site = got; H.fdef = String(j.folder_def || ""); H.steps = Array.isArray(j.steps) && j.steps.length ? j.steps.map((s) => [String(s[0]), esc(String(s[1]))]) : null;
+      H.tok = j.token; H.ok = true; H.pw = !!j.pw; H.dry = !!j.dry; H.folders = j.folders || []; LS.set(LSK, 1); await poll(); return H.ok;
+    } catch (e) { drop(); return false; }
   }
   const auto = () => { if (H.tried || H.ok || !LS.get(LSK)) return; H.tried = 1; connect().then((ok) => { if (ok) paint(true); }); };
   async function poll() {
     clearTimeout(H.tm); if (!H.ok) return;
     try { const j = await call("/api/status", {}, 8000); H.pw = !!j.pw; onJobs(j.jobs || []); }
-    catch (e) { H.ok = false; H.tok = ""; H.tried = 1; paint(true); return; }
+    catch (e) { drop(); H.tried = 1; paint(true); return; }
     H.tm = setTimeout(poll, H.jobs.some((x) => BUSY.includes(x.st)) ? 2000 : document.hidden ? 120000 : 30000);
   }
   function onJobs(jobs) {
@@ -93,10 +102,12 @@
     const box = $("#modalBox"); box.onclick = click; box.onchange = change; box.oninput = change;
   }
   const foot = (h) => `<div class="modal-foot">${h}<button class="btn o" type="button" data-u="close">ปิด</button></div>`;
+  const offT = () => (H.why === "other" ? "ตัวช่วยที่เปิดอยู่เป็นของคดีอื่น — ไม่ได้ส่งไฟล์ใด" : H.why === "old" ? "ตัวช่วยที่เปิดอยู่เป็นรุ่นเก่า ยังไม่รองรับคดีนี้ — ไม่ได้ส่งไฟล์ใด" : "ยังไม่พบตัวช่วยนำเข้าบนเครื่องนี้");
+  const BAT = window.SITE_KEY ? `เปิดตัวช่วยนำเข้า STM (${esc(SITE)}).bat` : "เปิดตัวช่วยนำเข้า STM.bat";                  // [เดา] ชื่อไฟล์เปิดตัวช่วยของคดีอื่น
   function vOff() {
-    show("off", hd("อัปโหลด statement") + `<div class="upoff">${IC("warn", 22)}<div><b>ยังไม่พบตัวช่วยนำเข้าบนเครื่องนี้</b>
+    show("off", hd("อัปโหลด statement") + `<div class="upoff">${IC("warn", 22)}<div><b>${offT()}</b>
       <p class="muted">การอัปโหลดทำได้เฉพาะเครื่องวิเคราะห์ (เครื่องที่เก็บโฟลเดอร์คดี) ไฟล์ถูกส่งให้โปรแกรมตัวช่วยในเครื่องเดียวกันเท่านั้น ไม่ผ่านเซิร์ฟเวอร์ภายนอก เครื่องอื่นจะเห็นผลหลังเว็บอัปเดต</p>
-      <ol><li>เปิดไฟล์ <b>เปิดตัวช่วยนำเข้า STM.bat</b> ในโฟลเดอร์โปรแกรมบนเครื่องวิเคราะห์</li><li>ใส่รหัสเข้าเว็บในหน้าต่างที่เปิดขึ้น (ใช้สร้างข้อมูลเว็บหลังนำเข้า — โปรแกรมไม่บันทึกลงไฟล์)</li><li>กลับมากด เชื่อมต่อใหม่ — ถ้าเบราว์เซอร์ถามสิทธิ์เข้าถึงอุปกรณ์ในเครือข่ายภายใน ให้กดอนุญาต</li></ol></div></div>` +
+      <ol><li>เปิดไฟล์ <b>${BAT}</b> ในโฟลเดอร์โปรแกรมบนเครื่องวิเคราะห์</li><li>ใส่รหัสเข้าเว็บในหน้าต่างที่เปิดขึ้น (ใช้สร้างข้อมูลเว็บหลังนำเข้า — โปรแกรมไม่บันทึกลงไฟล์)</li><li>กลับมากด เชื่อมต่อใหม่ — ถ้าเบราว์เซอร์ถามสิทธิ์เข้าถึงอุปกรณ์ในเครือข่ายภายใน ให้กดอนุญาต</li></ol></div></div>` +
       foot('<button class="btn" type="button" data-u="retry">เชื่อมต่อใหม่</button>'));
   }
   const jrow = (j) => `<button class="upj" type="button" data-u="job" data-id="${esc(j.id)}"><span class="badge ${JST[j.st][1]}">${JST[j.st][0]}</span><span class="n">${esc(j.t)} · ${j.files.length} ไฟล์${j.files[0] && j.files[0].acc ? " · " + lab({ bank: j.files[0].bank, acc: j.files[0].acc, name: j.files[0].owner }) : ""}${j.files.length > 1 ? " …" : ""}</span>${IC("next", 15)}</button>`;
@@ -133,6 +144,7 @@
   }
   function fdef(it, r) {                                                   // โฟลเดอร์ตั้งต้นของบัญชีใหม่: ตามกลุ่ม (ญาติ / ผู้รับเหมา-ผู้ขายที่ดิน / อื่น ๆ) — ผู้ใช้เปลี่ยนได้
     if (it.folder) return it.folder;
+    if (window.SITE_KEY) return H.folders.find((f) => f === H.fdef) || H.folders[H.folders.length - 1] || "";      // เลขโฟลเดอร์ 4_ / 6_ / 7_ เป็นของคดีต้นแบบ ; คดีอื่นใช้ค่าที่ตัวช่วยบอก
     const code = r && r.g != null && DB.groups[r.g] ? DB.groups[r.g][0] : "", pre = /^rel/.test(code) ? "7_" : /^(ctr|con|bld|lnd)/.test(code) ? "4_" : "6_";
     return H.folders.find((f) => f.startsWith(pre)) || H.folders.find((f) => f.startsWith("6_")) || H.folders[H.folders.length - 1] || "";
   }
@@ -163,7 +175,7 @@
     const j = H.jobs.find((x) => x.id === id);
     if (!j) return show("job", hd("นำเข้า statement") + `<p class="muted upbusy">${IC("sync", 16)} กำลังเริ่มงาน…</p>` + foot(""), id);
     if (j.st === "done") { const s = seen(); if (!s[j.id]) { s[j.id] = 1; LS.set(LSS, s); } }
-    const by = Object.fromEntries(j.steps.map((s) => [s.k, s])), ST = STEPS.filter(([k]) => k !== "scb" || by.scb), old = $(".uplog"), atEnd = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 8;
+    const by = Object.fromEntries(j.steps.map((s) => [s.k, s])), ST = (H.steps || STEPS).filter(([k]) => k !== "scb" || by.scb), old = $(".uplog"), atEnd = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 8;
     const frow = (f) => `<div class="upf"><span class="n"><b>${esc(f.orig || f.name)}</b>${f.acc ? `<br><small>${lab({ bank: f.bank, acc: f.acc, name: f.owner })}${f.rows ? ` · ${fmt0(f.rows)} รายการ · ${dTh(f.d0)} – ${dTh(f.d1)}` : ""}${f.folder && f.st === "final" ? ` · ${esc(f.folder)}` : ""}</small>` : ""}
         ${f.st === "hold" ? `<br><small class="upw">ช่วงวันที่ซ้อนกับข้อมูลเดิมของบัญชี (เดิม ${dTh(f.ex.d0)} – ${dTh(f.ex.d1)}) · แทนที่ = ย้ายไฟล์ดิบ / EDIT / สรุปเดิมของบัญชีไปโฟลเดอร์ไฟล์เก่า แล้วใช้ไฟล์นี้</small>` : ""}${f.err ? `<br><small class="upw">${esc(f.err)}</small>` : ""}${f.old ? `<br><small class="muted">ไฟล์เดิมย้ายไป ${esc(f.old)}</small>` : ""}</span>
       ${f.st === "hold" ? `<button class="btn o" type="button" data-u="res" data-file="${esc(f.id)}" data-act="skip">ไม่นำเข้า</button><button class="btn" type="button" data-u="res" data-file="${esc(f.id)}" data-act="replace">แทนที่ข้อมูลเดิม</button>` : `<span class="badge ${f.st === "final" ? "g" : f.st === "err" || f.st === "skip" ? "r" : "y"}">${FST[f.st] || f.st}</span>`}</div>`;
@@ -217,12 +229,12 @@
     try { const j = await post("/api/dl", o, 600000), a = document.createElement("a");
       a.href = BASE + j.url; a.download = j.name || ""; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
       toast("ดาวน์โหลด " + (j.name || "ไฟล์") + (j.n > 1 ? ` (${j.n} ไฟล์)` : ""));
-    } catch (x) { toast(/404|ไม่พบ/.test(x.message) ? "ไม่พบไฟล์ของบัญชีนี้ในโฟลเดอร์คดี" : /ตัวช่วยตอบ 404|Not Found/.test(x.message) ? "ตัวช่วยนำเข้ารุ่นเก่า — ปิดแล้วเปิด เปิดตัวช่วยนำเข้า STM.bat ใหม่" : "ดาวน์โหลดไม่สำเร็จ: " + x.message); }
+    } catch (x) { toast(/404|ไม่พบ/.test(x.message) ? "ไม่พบไฟล์ของบัญชีนี้ในโฟลเดอร์คดี" : /ตัวช่วยตอบ 404|Not Found/.test(x.message) ? "ตัวช่วยนำเข้ารุ่นเก่า — ปิดแล้วเปิด " + BAT + " ใหม่" : "ดาวน์โหลดไม่สำเร็จ: " + x.message); }
   }
   function vOffDl(row) {
-    show("off", hd("ดาวน์โหลดไฟล์", row ? lab(row) : "") + `<div class="upoff">${IC("warn", 22)}<div><b>ยังไม่พบตัวช่วยนำเข้าบนเครื่องนี้</b>
+    show("off", hd("ดาวน์โหลดไฟล์", row ? lab(row) : "") + `<div class="upoff">${IC("warn", 22)}<div><b>${offT()}</b>
       <p class="muted">ไฟล์ดิบและไฟล์ EDIT เก็บอยู่ในโฟลเดอร์คดีบนเครื่องวิเคราะห์ (รวมหลาย GB และเป็นข้อมูลธนาคาร จึงไม่ได้อัปโหลดขึ้นเว็บ) ดาวน์โหลดได้เฉพาะบนเครื่องวิเคราะห์ที่เปิดตัวช่วยนำเข้า — ไฟล์ส่งให้เบราว์เซอร์ในเครื่องเดียวกันเท่านั้น</p>
-      <ol><li>เปิดไฟล์ <b>เปิดตัวช่วยนำเข้า STM.bat</b> ในโฟลเดอร์โปรแกรมบนเครื่องวิเคราะห์</li><li>กลับมากด เชื่อมต่อใหม่ — ถ้าเบราว์เซอร์ถามสิทธิ์เข้าถึงอุปกรณ์ในเครือข่ายภายใน ให้กดอนุญาต</li></ol></div></div>` +
+      <ol><li>เปิดไฟล์ <b>${BAT}</b> ในโฟลเดอร์โปรแกรมบนเครื่องวิเคราะห์</li><li>กลับมากด เชื่อมต่อใหม่ — ถ้าเบราว์เซอร์ถามสิทธิ์เข้าถึงอุปกรณ์ในเครือข่ายภายใน ให้กดอนุญาต</li></ol></div></div>` +
       foot('<button class="btn" type="button" data-u="dlretry">เชื่อมต่อใหม่</button>'));
   }
   async function dlAcc(row, kind) {
@@ -257,7 +269,9 @@
     if (f === "acc") { const c = document.querySelector(`[data-mc="${i}"]`); if (c) c.innerHTML = mcell(it); }
     const n = H.items.filter((x) => x.on).length, g = $("#upGo"); if (g) { g.disabled = !n; g.textContent = `เริ่มนำเข้า ${n} ไฟล์`; }
   }
-  window.stmupApi = { ok: () => !OFF && H.ok, auto: () => (OFF ? Promise.resolve(false) : H.ok ? Promise.resolve(true) : LS.get(LSK) ? connect() : Promise.resolve(false)), get: (p, ms) => call(p, {}, ms), post, form: (p, fd, ms) => call(p, { method: "POST", body: fd }, ms), base: () => BASE };   // form = multipart (อัปโหลดเอกสาร /api/docsave ; docread.js)   // ใช้ร่วมกับหน้ารับ-ส่งไฟล์ (intake.js)
+  /* ส่วนที่ใช้ร่วม (ดึงไฟล์ / แหล่งข้อมูล / บันทึกเอกสาร) ยังปิดในเว็บคดีอื่น : รอบนี้เปิดเฉพาะ statement */
+  const AOFF = OFF || !!window.SITE_KEY; window.stmupApiOff = OFF ? OFF_T : AOFF ? "เว็บคดีนี้ใช้ตัวช่วยได้เฉพาะนำเข้า / ดาวน์โหลด statement (หน้าตารางบัญชี)" : "";
+  window.stmupApi = { ok: () => !AOFF && H.ok, auto: () => (AOFF ? Promise.resolve(false) : H.ok ? Promise.resolve(true) : LS.get(LSK) ? connect() : Promise.resolve(false)), get: (p, ms) => call(p, {}, ms), post, form: (p, fd, ms) => call(p, { method: "POST", body: fd }, ms), base: () => BASE };   // form = multipart (อัปโหลดเอกสาร /api/docsave ; docread.js)   // ใช้ร่วมกับหน้ารับ-ส่งไฟล์ (intake.js)
   window.stmupOpen = open; window.stmupFiles = files; window.stmupDl = dlAcc; window.stmupLive = live; window.stmupChip = chip; window.stmupNote = note;
   document.addEventListener("visibilitychange", () => { if (!document.hidden && H.ok) poll(); });
 })();

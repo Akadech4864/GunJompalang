@@ -396,7 +396,7 @@ const DBV_T = [["src", "ลิงก์และแหล่งข้อมู�
       ["bank", "เพิ่มบัญชีลงแท็บคุมบัญชีของชีตชุดทำคดี (Apps Script)", ok(tw.url), "ใช้กับปุ่ม + ในบัญชีที่ควรขอ statement", `<button class="chip" data-db="set">${IC("gear", 14)} ตั้งค่า</button>`],
       ["users", "ชีตประชุมและคำสั่งการ", ok(mw.url), "ตั้งค่าในหน้า ประชุม / คำสั่งการ", `<button class="chip" data-db="meet">${IC("next", 14)} ไปหน้าประชุม</button>`],
       ["upload", "ระบบรับไฟล์จากผู้ร่วมงาน", ok(DB.intake && DB.intake.url), window.intkStat ? intkStat() : "", `<button class="chip" data-db="intk">${IC("next", 14)} ไปหน้ารับ-ส่งไฟล์</button>`],
-      window.stmupOff ? ["folder", "ตัวช่วยบนเครื่องวิเคราะห์ (นำเข้า statement / ดึงไฟล์ / ตรวจแหล่งข้อมูล)", '<span class="badge">ยังไม่รองรับ</span>', window.stmupOff, "", 1]
+      window.stmupApiOff ? ["folder", "ตัวช่วยบนเครื่องวิเคราะห์ (นำเข้า statement / ดึงไฟล์ / ตรวจแหล่งข้อมูล)", '<span class="badge">ยังไม่รองรับ</span>', window.stmupApiOff, "", 1]
         : ["folder", "ตัวช่วยบนเครื่องวิเคราะห์ (นำเข้า statement / ดึงไฟล์ / ตรวจแหล่งข้อมูล)", `<span class="badge ${h ? "g" : ""}">${h ? "เชื่อมอยู่" : "ไม่ได้เชื่อม"}</span>`, "ใช้ได้เฉพาะเครื่องวิเคราะห์ที่เปิดโปรแกรมตัวช่วยไว้", window.stmupOpen ? `<button class="chip" data-db="helper">${IC("folder", 14)} เปิดตัวช่วย</button>` : ""],
     ];
     if (window.SITE_KEY && typeof navNA === "function") [[2, "meet"], [3, "intk"]].forEach(([i, pg]) => { const r = navNA(pg); if (r) R2[i] = [R2[i][0], R2[i][1], '<span class="badge">ยังไม่มีข้อมูล</span>', r, "", 1]; });
